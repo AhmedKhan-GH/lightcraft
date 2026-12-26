@@ -1,0 +1,77 @@
+name: HDR Tester Binaries (843459cf4)
+on:
+  push:
+    branches: [build/hdr-test-843459cf4]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'AhmedKhan-GH/lightcraft'
+    name: ${{ matrix.os }} x86_64
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            binary: lightcraft
+          - os: windows-2025
+            binary: lightcraft.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: '6'
+      CARGO_NET_RETRY: '5'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+      CRAFT_FONTS_REQUIRED: '1'
+      LIGHTCRAFT_REQUIRE_WINRES: '1'
+      LIGHTCRAFT_BUILD_SHA: 843459cf4484840a6cb8db25e41374ea55331222
+      BINARY: ${{ matrix.binary }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.LIGHTCRAFT_BUILD_SHA }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: storytold/craft-fonts
+          ref: b076417b5880bd4154bd22f00695b1d28c6bea83
+          path: craft-fonts
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev libgl1-mesa-dev libdbus-1-dev nasm
+      - name: Verify sources and build the release binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$LIGHTCRAFT_BUILD_SHA"
+          test "$(git -C craft-fonts rev-parse HEAD)" = "b076417b5880bd4154bd22f00695b1d28c6bea83"
+          rustc -Vv
+          cargo build --release --locked -p lightcraft -j 6
+          git diff --exit-code -- Cargo.lock
+          cd target/release
+          sha256sum "$BINARY"
+          if [ "$RUNNER_OS" = Linux ]; then
+            file "$BINARY"
+            ldd "$BINARY"
+            "./$BINARY" --version
+          fi
+      - name: Verify Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Get-Item target/release/lightcraft.exe
+          $exe.VersionInfo | Format-List ProductName, FileVersion, ProductVersion
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--version' -PassThru -Wait -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "Version query failed ($($p.ExitCode))" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hdr-843459cf4-${{ runner.os }}
+          path: target/release/${{ matrix.binary }}
+          if-no-files-found: error
+          retention-days: 1
